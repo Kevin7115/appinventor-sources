@@ -644,7 +644,9 @@ public class YaVersion {
   // - LOCATIONSENSOR_COMPONENT_VERSION was incremented to 5.
   // For YOUNG_ANDROID_VERSION 239:
   // - BLOCKS_LANGUAGE_VERSION was incremented to 40.
-  public static final int YOUNG_ANDROID_VERSION = 239;
+  // For YOUNG_ANDROID_VERSION 240:
+  // - CHATBOT_COMPONENT_VERSION was incremented to 7
+  public static final int YOUNG_ANDROID_VERSION = 240;
 
   // ............................... Blocks Language Version Number ...............................
 
@@ -967,7 +969,10 @@ public class YaVersion {
   // API.
   // For CHATBOT_COMPONENT_VERSION 6:
   // - Added GetModels and GetProviders methods with GotModels and GotProviders events
-  public static final int CHATBOT_COMPONENT_VERSION = 6;
+  // For CHATBOT_COMPONENT_VERSION 7:
+  // - Added the "local" provider, which runs Gemma on the device with LiteRT-LM
+  // - Added the LocalModelDownloadProgress event
+  public static final int CHATBOT_COMPONENT_VERSION = 7;
 
   // For CHECKBOX_COMPONENT_VERSION 2:
   // - The Value property was renamed to Checked.

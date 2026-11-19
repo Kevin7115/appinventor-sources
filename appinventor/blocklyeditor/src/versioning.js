@@ -1891,6 +1891,8 @@ Blockly.Versioning.AllUpgradeMaps =
     5: "noUpgrade",
     // Added GetModels and GetProviders methods with GotModels and GotProviders events
     6: "noUpgrade",
+    // Added the "local" provider and the LocalModelDownloadProgress event
+    7: "noUpgrade",
   }, // End ChatBot upgraders
 
   "CheckBox": {

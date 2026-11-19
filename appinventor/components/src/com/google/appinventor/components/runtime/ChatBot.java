@@ -35,6 +35,8 @@ import com.google.appinventor.components.common.PropertyTypeConstants;
 import com.google.appinventor.components.common.YaVersion;
 
 import com.google.appinventor.components.runtime.chatbot.ChatBotToken;
+import com.google.appinventor.components.runtime.chatbot.LiteRtLmBridge;
+import com.google.appinventor.components.runtime.chatbot.LocalModelCache;
 import com.google.appinventor.components.runtime.errors.StopBlocksExecution;
 
 import com.google.appinventor.components.runtime.util.AsynchUtil;
@@ -62,7 +64,8 @@ import org.json.JSONObject;
 /**
  * The ChatBot component is a non-visible component for chatting with an AI
  * chatbot. This version uses a proxy run by MIT that in turn uses the ChatGPT
- * generative large language model.
+ * generative large language model. When the Provider is "local", it instead
+ * runs a Gemma model on the device with LiteRT-LM.
  *
  * @author jis@mit.edu (Jeffrey I. Schiller)
  */
@@ -72,19 +75,25 @@ import org.json.JSONObject;
   "bot. This component currently communicates with a proxy run by MIT which in turn " +
   "uses OpenAI's ChatGPT API. By default the MIT proxy server will be used, however you " +
   "can setup and run your own server. Set the ServiceURL property to access your own server. " +
+  "Set the Provider to \"local\" to run a Gemma model on the device instead; the model is " +
+  "downloaded the first time it is used. " +
   "This component is considered experimental.",
     category = ComponentCategory.EXPERIMENTAL,
     nonVisible = true,
     iconName = "images/chatbot.png")
 @UsesPermissions(permissionNames = "android.permission.INTERNET")
-@UsesLibraries(libraries = "protobuf-java-3.0.0.jar")
+// litertlm.aar also contains LiteRT-LM's Kotlin runtime (see the LiteRtLm target in build.xml).
+@UsesLibraries(libraries = "protobuf-java-3.0.0.jar, litertlm.aar, gson.jar")
 @SimpleObject
-public class ChatBot extends AndroidNonvisibleComponent {
+public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyListener, Deleteable {
 
   private static final String CHATBOT_SERVICE_URL = AppInventorFeatures.chatBotHost() + "chat/v1";
   private static final String CHATBOT_API_URL = AppInventorFeatures.chatBotHost() + "model_list/v1";
   private static final String LOG_TAG = "ChatBot";
   private static final boolean DEBUG = false;
+
+  /** Provider that runs the model on the device instead of through the ChatBot proxy. */
+  private static final String LOCAL_PROVIDER = "local";
 
   private String apiKey;        // User supplied actual ChatGPT API key
   private String model = "";    // Model to use, provider dependent
@@ -97,6 +106,10 @@ public class ChatBot extends AndroidNonvisibleComponent {
   private String serviceURL = CHATBOT_SERVICE_URL;    // The service URL to use
   private String apiURL = CHATBOT_API_URL;    // The API URL to fetch models & providers list
 
+  // On-device ("local" provider) support
+  private final LocalModelCache localModelCache;
+  private final LiteRtLmBridge localModel = new LiteRtLmBridge();
+
   /**
    * Creates a new component.
    *
@@ -104,18 +117,25 @@ public class ChatBot extends AndroidNonvisibleComponent {
    */
   public ChatBot(ComponentContainer container) {
     super(container.$form());
+    localModelCache = new LocalModelCache(form);
+    form.registerForOnDestroy(this);
   }
 
   @SimpleFunction(description = "Reset the current conversation, Chat bot will forget " +
     "any previous conversation when responding in the future.")
   public void ResetConversation() {
     this.uuid = "";
+    localModel.reset();
   }
 
   @SimpleFunction(description = "Ask a question of the Chat Bot. Successive calls will " +
     "remember information from earlier in the conversation. Use the \"ResetConversation\" " +
     "function to reset for a new conversation.")
   public void Converse(final String question) {
+    if (isLocalProvider()) {
+      converseLocally(question);
+      return;
+    }
     AsynchUtil.runAsynchronously(new Runnable() {
       @Override
       public void run() {
@@ -128,6 +148,10 @@ public class ChatBot extends AndroidNonvisibleComponent {
     "Do not specify a model in order to get the most up-to-date " +
     "model to use.")
   public void CreateImage(final String description) {
+    if (isLocalProvider()) {
+      postError("CreateImage is not supported by the \"local\" provider.");
+      return;
+    }
     AsynchUtil.runAsynchronously(new Runnable() {
       @Override
       public void run() {
@@ -181,6 +205,9 @@ public class ChatBot extends AndroidNonvisibleComponent {
             List<String> providers = new ArrayList<>();
             for (int i = 0; i < providerArray.length(); i++) {
               providers.add(providerArray.getString(i));
+            }
+            if (!providers.contains(LOCAL_PROVIDER)) {
+              providers.add(LOCAL_PROVIDER);
             }
             GotProviders(YailList.makeList(providers));
           }
@@ -263,6 +290,10 @@ public class ChatBot extends AndroidNonvisibleComponent {
     "remember information from earlier in the conversation. Use the \"ResetConversation\" " +
     "function to reset for a new conversation.")
   public void ConverseWithImage(final String question, final Object source) {
+    if (isLocalProvider()) {
+      postError("ConverseWithImage is not supported by the \"local\" provider yet.");
+      return;
+    }
     try {
       final Bitmap bitmap = loadImage(source);
       if (bitmap != null) {
@@ -339,6 +370,102 @@ public class ChatBot extends AndroidNonvisibleComponent {
   }
 
   /**
+   * Event fired while the model used by the "local" provider is being downloaded.
+   *
+   * @param percent how much of the model has been downloaded, from 0 to 100
+   */
+  @SimpleEvent(description = "Event fired while the model for the \"local\" provider is " +
+    "being downloaded, with the percentage downloaded so far. The model is downloaded the " +
+    "first time it is used and then kept on the device.")
+  public void LocalModelDownloadProgress(final int percent) {
+    form.runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        EventDispatcher.dispatchEvent(ChatBot.this, "LocalModelDownloadProgress", percent);
+      }
+    });
+  }
+
+  private boolean isLocalProvider() {
+    return LOCAL_PROVIDER.equalsIgnoreCase(provider.trim());
+  }
+
+  /**
+   * Answers a question with a model running on the device (the "local" provider). The model is
+   * downloaded and cached the first time, then loaded by LiteRT-LM. The conversation's history
+   * is kept by LiteRT-LM until ResetConversation is called.
+   */
+  private void converseLocally(final String question) {
+    final LocalModelCache.ModelSpec spec = LocalModelCache.resolve(model);
+    if (spec == null) {
+      postError("Unknown local model \"" + model + "\". Leave Model empty to use " +
+          LocalModelCache.DEFAULT_MODEL + ", or use gemma-4-E4B-it or the https URL of a " +
+          ".litertlm file.");
+      return;
+    }
+    if (!LiteRtLmBridge.isDeviceSupported()) {
+      postError("This device cannot run local models. A 64-bit device with Android 7.0 or " +
+          "later is required.");
+      return;
+    }
+    final String systemPrompt = system;
+    AsynchUtil.runAsynchronously(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          File modelFile = localModelCache.get(spec, new LocalModelCache.ProgressListener() {
+            @Override
+            public void onProgress(int percent) {
+              LocalModelDownloadProgress(percent);
+            }
+          });
+          String answer = localModel.converse(modelFile.getAbsolutePath(),
+              spec.getMaxNumTokens(), systemPrompt, question);
+          GotResponse(answer);
+        } catch (Throwable e) {   // Includes native library and out-of-memory errors.
+          Log.e(LOG_TAG, "Local model request failed", e);
+          String message = e.getMessage();
+          ErrorOccurred(-1, "Local model error: " +
+              (message == null || message.isEmpty() ? e.getClass().getSimpleName() : message));
+        }
+      }
+    });
+  }
+
+  /**
+   * Reports an error after the current block finishes running, rather than dispatching the
+   * ErrorOccurred event in the middle of it.
+   */
+  private void postError(final String message) {
+    form.androidUIHandler.post(new Runnable() {
+      @Override
+      public void run() {
+        ErrorOccurred(-1, message);
+      }
+    });
+  }
+
+  @Override
+  public void onDestroy() {
+    releaseLocalModel();
+  }
+
+  @Override
+  public void onDelete() {
+    releaseLocalModel();
+  }
+
+  private void releaseLocalModel() {
+    // Closing waits for any reply being generated, so do it off the UI thread.
+    AsynchUtil.runAsynchronously(new Runnable() {
+      @Override
+      public void run() {
+        localModel.close();
+      }
+    });
+  }
+
+  /**
    * The "System" value. Used by ChatGPT. Example: "You are a funny person"
    * It sets the tone for the conversation.
    */
@@ -399,12 +526,13 @@ public class ChatBot extends AndroidNonvisibleComponent {
 
   /**
    * Set the name of the provider to use. See https://appinv.us/chatbot for
-   * the current list of supported providers.
+   * the current list of supported providers. The "local" provider runs a
+   * Gemma model on the device.
    */
   @SimpleProperty(category = PropertyCategory.BEHAVIOR,
     description = "Set the name of the provider to use. " +
     "See https://appinv.us/chatbot for the current list of supported " +
-    "providers.",
+    "providers. Use \"local\" to run a Gemma model on the device.",
     userVisible = true)
   public String Provider() {
     return provider;
@@ -414,7 +542,7 @@ public class ChatBot extends AndroidNonvisibleComponent {
     defaultValue = "chatgpt")
   @SimpleProperty(description = "Set the name of the provider to use. " +
     "See https://appinv.us/chatbot for the current list of supported " +
-    "providers.",
+    "providers. Use \"local\" to run a Gemma model on the device.",
     userVisible = true)
   public void Provider(@Provider String provider) {
     this.provider = provider;
@@ -422,13 +550,16 @@ public class ChatBot extends AndroidNonvisibleComponent {
 
   /**
    * Set the name of the model to use. See https://appinv.us/chatbot for
-   * the current list of supported models.
+   * the current list of supported models. For the "local" provider, use
+   * gemma-4-E2B-it (the default), gemma-4-E4B-it, or the https URL of a
+   * .litertlm file.
    */
   @SimpleProperty(category = PropertyCategory.BEHAVIOR,
     description = "Set the name of the model to use. " +
     "See https://appinv.us/chatbot for the current list of supported " +
     "models. Leaving this blank will result in the default model set by " +
-    "the provider being used",
+    "the provider being used. For the \"local\" provider, use gemma-4-E2B-it " +
+    "(the default), gemma-4-E4B-it, or the https URL of a .litertlm file.",
     userVisible = true)
   public String Model() {
     return model;
@@ -439,7 +570,8 @@ public class ChatBot extends AndroidNonvisibleComponent {
   @SimpleProperty(description = "Set the name of the model to use. " +
     "See https://appinv.us/chatbot for the current list of supported " +
     "models. Leaving this blank will result in the default model set by " +
-    "the provider being used",
+    "the provider being used. For the \"local\" provider, use gemma-4-E2B-it " +
+    "(the default), gemma-4-E4B-it, or the https URL of a .litertlm file.",
     userVisible = true)
   public void Model(@ProviderModel String model) {
     this.model = model;

@@ -30,9 +30,8 @@ import com.google.gwt.http.client.Response;
 
 import com.google.gwt.user.client.Window;
 
-import java.io.IOException;
-import java.util.Iterator;
-import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.logging.Logger;
 
 /**
@@ -42,6 +41,12 @@ import java.util.logging.Logger;
 public class YoungAndroidChatbotProviderPropertyEditor extends ChoicePropertyEditor {
   private static final Logger LOG = Logger.getLogger(YoungAndroidChatbotProviderPropertyEditor.class.getName());
 
+  /**
+   * Provider that runs the model on the device (see ChatBot.java). It is not served by the
+   * ChatBot proxy, so it is added to the proxy's list here.
+   */
+  private static final String LOCAL_PROVIDER = "local";
+
   private static final Promise<Choice[]> choicePromise = new Promise<Choice[]>((resolve, reject) -> {
       String url = AppInventorFeatures.chatBotHost() + "model_list/v1";
       RequestBuilder builder = new RequestBuilder(RequestBuilder.GET, url);
@@ -50,7 +55,9 @@ public class YoungAndroidChatbotProviderPropertyEditor extends ChoicePropertyEdi
         Request response = builder.sendRequest(null, new RequestCallback() {
           @Override
           public void onError(Request request, Throwable exception) {
-            reject.apply(new Promise.WrappedException(exception));
+            // The local provider does not need the proxy, so it stays available.
+            LOG.warning("Unable to fetch ChatBot providers: " + exception.getMessage());
+            resolve.apply(localOnly());
           }
 
           @Override
@@ -58,19 +65,25 @@ public class YoungAndroidChatbotProviderPropertyEditor extends ChoicePropertyEdi
             try {
               int statusCode = response.getStatusCode();
               if (statusCode != Response.SC_OK) {
-                reject.apply(new Promise.WrappedException(new IOException("Bad Response Code " + statusCode)));
+                LOG.warning("Unable to fetch ChatBot providers: Bad Response Code " + statusCode);
+                resolve.apply(localOnly());
                 return;
               }
               String choiceInfo = response.getText();
               setChatProxInfo(choiceInfo);
               String choiceString = getChatProxyInfo("provider");
               JSONArray providerArray = JSONParser.parse(choiceString).isArray();
-              Choice[] values = new Choice[providerArray.size()];
+              List<Choice> values = new ArrayList<>();
+              boolean hasLocal = false;
               for (int i = 0; i < providerArray.size(); i++) {
                 String value = providerArray.get(i).isString().stringValue();
-                values[i] = new Choice(value, value);
+                values.add(new Choice(value, value));
+                hasLocal |= LOCAL_PROVIDER.equals(value);
               }
-              resolve.apply(values);
+              if (!hasLocal) {
+                values.add(new Choice(LOCAL_PROVIDER, LOCAL_PROVIDER));
+              }
+              resolve.apply(values.toArray(new Choice[0]));
             } catch (Exception e) {
               reject.apply(new Promise.WrappedException(e));
             }
@@ -80,6 +93,10 @@ public class YoungAndroidChatbotProviderPropertyEditor extends ChoicePropertyEdi
         reject.apply(new Promise.WrappedException(e));
       }
     });
+
+  private static Choice[] localOnly() {
+    return new Choice[] { new Choice(LOCAL_PROVIDER, LOCAL_PROVIDER) };
+  }
 
   public YoungAndroidChatbotProviderPropertyEditor() {
     super(choicePromise);

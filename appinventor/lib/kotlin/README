@@ -1,0 +1,16 @@
+Kotlin runtime libraries (Apache License 2.0), needed at runtime by LiteRT-LM
+(../litertlm), which is written in Kotlin.
+
+Downloaded unmodified from Maven Central:
+  org.jetbrains.kotlin:kotlin-stdlib:2.4.0
+    sha1: 4e9f4b531dce5c7dee58ed2de9a8b9a763c8dc6c
+  org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0
+    sha1: 3d57dc678bd8d72a60e7adf0eca5c54e3f4f4b79
+  org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0
+    sha1: 51ffb50a6478872fbbac6cbd48f09553bf4e9e7d
+
+These are the versions requested by litertlm-android 0.18.1's POM.
+
+They are not copied to the component deps directory on their own. The
+LiteRtLm target in components/build.xml merges them into the classes.jar of
+build/components/deps/litertlm.aar (see ../litertlm/README).

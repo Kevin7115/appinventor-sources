@@ -16,7 +16,8 @@ Table of Contents:
 
 The ChatBot component is a non-visible component for chatting with an AI
  chatbot. This version uses a proxy run by MIT that in turn uses the ChatGPT
- generative large language model.
+ generative large language model. When the Provider is "local", it instead
+ runs a Gemma model on the device with LiteRT-LM.
 
 
 
@@ -33,10 +34,10 @@ The ChatBot component is a non-visible component for chatting with an AI
  (not perfect protection) of the key embedded in a packaged app.
 
 {:id="ChatBot.Model" .text} *Model*
-: Set the name of the model to use. See https://appinv.us/chatbot for the current list of supported models. Leaving this blank will result in the default model set by the provider being used
+: Set the name of the model to use. See https://appinv.us/chatbot for the current list of supported models. Leaving this blank will result in the default model set by the provider being used. For the "local" provider, use gemma-4-E2B-it (the default), gemma-4-E4B-it, or the https URL of a .litertlm file.
 
 {:id="ChatBot.Provider" .text} *Provider*
-: Set the name of the provider to use. See https://appinv.us/chatbot for the current list of supported providers.
+: Set the name of the provider to use. See https://appinv.us/chatbot for the current list of supported providers. Use "local" to run a Gemma model on the device.
 
 {:id="ChatBot.ServiceURL" .text} *ServiceURL*
 : Set the ChatBot service URL. A setting of "DEFAULT" means that the
@@ -71,6 +72,9 @@ The ChatBot component is a non-visible component for chatting with an AI
 {:id="ChatBot.GotResponseWithImage"} GotResponseWithImage(*responseText*{:.text},*fileName*{:.text})
 : Event indicating that we have received a response from the chatbot proxy which
  includes an Image and possibly text to go with it.
+
+{:id="ChatBot.LocalModelDownloadProgress"} LocalModelDownloadProgress(*percent*{:.number})
+: Event fired while the model used by the "local" provider is being downloaded.
 
 ### Methods  {#ChatBot-Methods}
 

@@ -143,7 +143,7 @@ import java.util.Collections;
     "google-http-client-android3-beta.jar," +
     "google-oauth-client.jar," +
     "guava.jar," +
-    "gson-2.1.jar")
+    "gson.jar")
 
 public class FusiontablesControl extends AndroidNonvisibleComponent implements Component {
   private static final String LOG_TAG = "FUSION";

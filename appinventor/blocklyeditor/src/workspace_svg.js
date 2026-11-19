@@ -389,14 +389,13 @@ Blockly.WorkspaceSvg.prototype.getProviderList = function() {
   if (this.targetWorkspace) {
     return this.targetWorkspace.getProviderList();
   }
-  if(!top.chatproxyinfo) {      // This will happen if the proxy server doesn't respond
-    return [];
+  // The "local" provider runs the model on the device (see ChatBot.java). It is not served by
+  // the proxy server, so it is always offered, even if the proxy server doesn't respond.
+  var model_list = (top.chatproxyinfo && top.chatproxyinfo["provider"]) || [];
+  if (model_list.indexOf('local') < 0) {
+    model_list = model_list.concat(['local']);
   }
-  var model_list = top.chatproxyinfo["provider"];
-  if (model_list) {
-    return model_list;
-  }
-  return [];
+  return model_list;
 }
 
 //noinspection JSUnusedGlobalSymbols Called from BlocklyPanel.java

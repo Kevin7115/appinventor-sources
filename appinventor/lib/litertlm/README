@@ -1,0 +1,32 @@
+LiteRT-LM Android API, version 0.18.1 (Apache License 2.0).
+
+Used by the ChatBot component to run language models such as Gemma on the
+device when its Provider property is set to "local".
+
+Downloaded unmodified from Google's Maven repository:
+  https://maven.google.com/web/index.html#com.google.ai.edge.litertlm:litertlm-android:0.18.1
+  groupId:    com.google.ai.edge.litertlm
+  artifactId: litertlm-android
+  version:    0.18.1
+  sha1:       4e279ff2820c1ad8fd45cfc29ade52e1bb5254ce
+
+This is the same version used by the Google AI Edge Gallery app
+(https://github.com/google-ai-edge/gallery).
+
+The AAR contains Java 21 bytecode, which cannot be compiled against with the
+JDK used to build App Inventor. ChatBot therefore calls it through reflection
+(see components/runtime/chatbot/LiteRtLmBridge.java); the AAR is only dexed
+and packaged into apps by the build server. Its native library
+(jni/<abi>/liblitertlm_jni.so) is provided for arm64-v8a and x86_64 only.
+
+Runtime dependencies: kotlin-stdlib, kotlinx-coroutines-core-jvm and
+kotlinx-coroutines-android (see ../kotlin), and gson >= 2.8.6 (see ../gson).
+kotlin-reflect is intentionally omitted; it is only needed by LiteRT-LM's
+reflection-based tool calling, which ChatBot does not use.
+
+How it is packaged: the LiteRtLm target in components/build.xml writes
+build/components/deps/litertlm.aar, which is this AAR with its classes.jar
+replaced by LiteRT-LM plus the Kotlin libraries, run through R8 with
+litertlm.pro. R8 keeps every class and member and only drops annotations; see
+litertlm.pro for why (legacy multidex main-dex limit). gson stays a separate
+library because FusiontablesControl uses it too.

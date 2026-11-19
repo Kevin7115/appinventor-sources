@@ -956,6 +956,10 @@ public final class YoungAndroidFormUpgrader {
       // The GetModels and GetProviders methods with GotModels and GotProviders events were added
       srcCompVersion = 6;
     }
+    if  (srcCompVersion < 7) {
+      // The "local" provider and the LocalModelDownloadProgress event were added
+      srcCompVersion = 7;
+    }
     return srcCompVersion;
   }
 

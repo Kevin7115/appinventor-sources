@@ -1,2 +1,11 @@
+gson-2.1.jar:
 Needed by keyczar.  Downloaded unmodified from code.google.com.
 http://code.google.com/p/google-gson/downloads/detail?name=google-gson-1.7.1-release.zip&can=2&q=
+
+gson-2.14.0.jar:
+Used by components (FusiontablesControl and ChatBot's LiteRT-LM support).
+LiteRT-LM needs gson >= 2.8.6. Only one gson may be packaged into an app,
+so components share this version (installed into the component deps as
+gson.jar). Downloaded unmodified from Maven Central:
+  com.google.code.gson:gson:2.14.0
+  sha1: efc0e34ede4e3204eaefb84a00e55e8c86634382
