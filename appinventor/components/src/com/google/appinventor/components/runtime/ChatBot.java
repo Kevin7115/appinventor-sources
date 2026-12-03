@@ -386,26 +386,167 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
     });
   }
 
+  /**
+   * Event fired when the model used by the "local" provider starts loading into memory.
+   *
+   * @param fromCache true if the model was already on the device, false if it was just
+   *     downloaded
+   */
+  @SimpleEvent(description = "Event fired when the model for the \"local\" provider starts " +
+    "loading into memory, which can take a while. fromCache is true if the model was already " +
+    "downloaded on this device, and false if it was just downloaded. LocalModelReady is fired " +
+    "when loading finishes.")
+  public void LocalModelLoading(final boolean fromCache) {
+    form.runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        EventDispatcher.dispatchEvent(ChatBot.this, "LocalModelLoading", fromCache);
+      }
+    });
+  }
+
+  /**
+   * Event fired when the model used by the "local" provider is loaded and ready to answer.
+   *
+   * @param fromCache true if the model was already on the device, false if it was just
+   *     downloaded
+   */
+  @SimpleEvent(description = "Event fired when the model for the \"local\" provider is loaded " +
+    "and ready to answer questions. fromCache is true if the model was already downloaded on " +
+    "this device, and false if it was just downloaded.")
+  public void LocalModelReady(final boolean fromCache) {
+    form.runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        EventDispatcher.dispatchEvent(ChatBot.this, "LocalModelReady", fromCache);
+      }
+    });
+  }
+
+  /**
+   * Event fired while the "local" provider generates a reply, each time more text is ready.
+   *
+   * @param chunk the text generated since the previous GotResponseChunk
+   * @param responseSoFar the whole reply generated so far
+   */
+  @SimpleEvent(description = "Event fired while the \"local\" provider is still writing its " +
+    "answer, each time a little more text is ready. chunk is the new text and responseSoFar " +
+    "is everything written so far, so setting a Label's Text to responseSoFar shows the " +
+    "answer as it is written. GotResponse is fired with the complete answer at the end.")
+  public void GotResponseChunk(final String chunk, final String responseSoFar) {
+    form.runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        EventDispatcher.dispatchEvent(ChatBot.this, "GotResponseChunk", chunk, responseSoFar);
+      }
+    });
+  }
+
+  @SimpleFunction(description = "For the \"local\" provider: downloads the model if it is not " +
+    "on the device yet, then loads it so that it is ready to answer. Use it, for example, " +
+    "behind a \"Download model\" button. LocalModelDownloadProgress reports the download, " +
+    "LocalModelLoading tells you whether the model came from the device's cache, and " +
+    "LocalModelReady is fired when it can answer. Converse does all of this by itself if it " +
+    "is needed.")
+  public void LoadLocalModel() {
+    final LocalModelCache.ModelSpec spec = checkLocalModel("LoadLocalModel");
+    if (spec == null) {
+      return;
+    }
+    AsynchUtil.runAsynchronously(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          prepareLocalModel(spec, true);
+        } catch (Throwable e) {   // Includes native library and out-of-memory errors.
+          reportLocalError(e);
+        }
+      }
+    });
+  }
+
+  @SimpleFunction(description = "For the \"local\" provider: returns true if the model named " +
+    "by the Model property has already been downloaded to this device, so it does not need to " +
+    "be downloaded again.")
+  public boolean IsLocalModelDownloaded() {
+    LocalModelCache.ModelSpec spec = LocalModelCache.resolve(model);
+    return isLocalProvider() && spec != null && localModelCache.isDownloaded(spec);
+  }
+
   private boolean isLocalProvider() {
     return LOCAL_PROVIDER.equalsIgnoreCase(provider.trim());
   }
 
   /**
-   * Answers a question with a model running on the device (the "local" provider). The model is
-   * downloaded and cached the first time, then loaded by LiteRT-LM. The conversation's history
-   * is kept by LiteRT-LM until ResetConversation is called.
+   * Checks that the "local" provider can be used, reporting ErrorOccurred if not.
+   *
+   * @param blockName the block being run, for the error message
+   * @return the model to use, or null if it cannot be used
    */
-  private void converseLocally(final String question) {
-    final LocalModelCache.ModelSpec spec = LocalModelCache.resolve(model);
+  private LocalModelCache.ModelSpec checkLocalModel(String blockName) {
+    if (!isLocalProvider()) {
+      postError(blockName + " only works when the Provider is \"local\".");
+      return null;
+    }
+    LocalModelCache.ModelSpec spec = LocalModelCache.resolve(model);
     if (spec == null) {
       postError("Unknown local model \"" + model + "\". Leave Model empty to use " +
           LocalModelCache.DEFAULT_MODEL + ", or use gemma-4-E4B-it or the https URL of a " +
           ".litertlm file.");
-      return;
+      return null;
     }
     if (!LiteRtLmBridge.isDeviceSupported()) {
       postError("This device cannot run local models. A 64-bit device with Android 7.0 or " +
           "later is required.");
+      return null;
+    }
+    return spec;
+  }
+
+  /**
+   * Downloads the model if needed and loads it, reporting progress through
+   * LocalModelDownloadProgress, LocalModelLoading and LocalModelReady. Runs off the UI thread.
+   *
+   * @param spec the model
+   * @param reportIfLoaded whether to fire LocalModelReady when the model was already loaded
+   * @return the model file
+   */
+  private File prepareLocalModel(LocalModelCache.ModelSpec spec, boolean reportIfLoaded)
+      throws Exception {
+    boolean fromCache = localModelCache.isDownloaded(spec);
+    File modelFile = localModelCache.get(spec, new LocalModelCache.ProgressListener() {
+      @Override
+      public void onProgress(int percent) {
+        LocalModelDownloadProgress(percent);
+      }
+    });
+    String path = modelFile.getAbsolutePath();
+    if (!LiteRtLmBridge.isLoaded(path)) {
+      LocalModelLoading(fromCache);
+      LiteRtLmBridge.loadModel(path, spec.getMaxNumTokens());
+      LocalModelReady(fromCache);
+    } else if (reportIfLoaded) {
+      LocalModelReady(fromCache);
+    }
+    return modelFile;
+  }
+
+  private void reportLocalError(Throwable e) {
+    Log.e(LOG_TAG, "Local model request failed", e);
+    String message = e.getMessage();
+    ErrorOccurred(-1, "Local model error: " +
+        (message == null || message.isEmpty() ? e.getClass().getSimpleName() : message));
+  }
+
+  /**
+   * Answers a question with a model running on the device (the "local" provider). The model is
+   * downloaded and cached the first time, then loaded by LiteRT-LM. The answer is reported with
+   * GotResponseChunk while it is generated and with GotResponse when it is complete. The
+   * conversation's history is kept by LiteRT-LM until ResetConversation is called.
+   */
+  private void converseLocally(final String question) {
+    final LocalModelCache.ModelSpec spec = checkLocalModel("Converse");
+    if (spec == null) {
       return;
     }
     final String systemPrompt = system;
@@ -413,20 +554,18 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
       @Override
       public void run() {
         try {
-          File modelFile = localModelCache.get(spec, new LocalModelCache.ProgressListener() {
-            @Override
-            public void onProgress(int percent) {
-              LocalModelDownloadProgress(percent);
-            }
-          });
+          File modelFile = prepareLocalModel(spec, false);
           String answer = localModel.converse(modelFile.getAbsolutePath(),
-              spec.getMaxNumTokens(), systemPrompt, question);
+              spec.getMaxNumTokens(), systemPrompt, question,
+              new LiteRtLmBridge.ResponseListener() {
+                @Override
+                public void onPartialResponse(String chunk, String responseSoFar) {
+                  GotResponseChunk(chunk, responseSoFar);
+                }
+              });
           GotResponse(answer);
         } catch (Throwable e) {   // Includes native library and out-of-memory errors.
-          Log.e(LOG_TAG, "Local model request failed", e);
-          String message = e.getMessage();
-          ErrorOccurred(-1, "Local model error: " +
-              (message == null || message.isEmpty() ? e.getClass().getSimpleName() : message));
+          reportLocalError(e);
         }
       }
     });

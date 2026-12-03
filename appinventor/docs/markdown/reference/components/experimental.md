@@ -69,12 +69,21 @@ The ChatBot component is a non-visible component for chatting with an AI
 {:id="ChatBot.GotResponse"} GotResponse(*responseText*{:.text})
 : Event indicating that a request has finished and has returned data (output from ChatBot).
 
+{:id="ChatBot.GotResponseChunk"} GotResponseChunk(*chunk*{:.text},*responseSoFar*{:.text})
+: Event fired while the "local" provider generates a reply, each time more text is ready.
+
 {:id="ChatBot.GotResponseWithImage"} GotResponseWithImage(*responseText*{:.text},*fileName*{:.text})
 : Event indicating that we have received a response from the chatbot proxy which
  includes an Image and possibly text to go with it.
 
 {:id="ChatBot.LocalModelDownloadProgress"} LocalModelDownloadProgress(*percent*{:.number})
 : Event fired while the model used by the "local" provider is being downloaded.
+
+{:id="ChatBot.LocalModelLoading"} LocalModelLoading(*fromCache*{:.boolean})
+: Event fired when the model used by the "local" provider starts loading into memory.
+
+{:id="ChatBot.LocalModelReady"} LocalModelReady(*fromCache*{:.boolean})
+: Event fired when the model used by the "local" provider is loaded and ready to answer.
 
 ### Methods  {#ChatBot-Methods}
 
@@ -94,6 +103,12 @@ The ChatBot component is a non-visible component for chatting with an AI
 
 {:id="ChatBot.GetProviders" class="method"} <i/> GetProviders()
 : Get the list of available providers.
+
+{:id="ChatBot.IsLocalModelDownloaded" class="method returns boolean"} <i/> IsLocalModelDownloaded()
+: For the "local" provider: returns true if the model named by the Model property has already been downloaded to this device, so it does not need to be downloaded again.
+
+{:id="ChatBot.LoadLocalModel" class="method"} <i/> LoadLocalModel()
+: For the "local" provider: downloads the model if it is not on the device yet, then loads it so that it is ready to answer. Use it, for example, behind a "Download model" button. LocalModelDownloadProgress reports the download, LocalModelLoading tells you whether the model came from the device's cache, and LocalModelReady is fired when it can answer. Converse does all of this by itself if it is needed.
 
 {:id="ChatBot.ResetConversation" class="method"} <i/> ResetConversation()
 : Reset the current conversation, Chat bot will forget any previous conversation when responding in the future.

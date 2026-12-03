@@ -971,7 +971,8 @@ public class YaVersion {
   // - Added GetModels and GetProviders methods with GotModels and GotProviders events
   // For CHATBOT_COMPONENT_VERSION 7:
   // - Added the "local" provider, which runs Gemma on the device with LiteRT-LM
-  // - Added the LocalModelDownloadProgress event
+  // - Added the LocalModelDownloadProgress, LocalModelLoading, LocalModelReady and
+  //   GotResponseChunk events and the LoadLocalModel and IsLocalModelDownloaded methods
   public static final int CHATBOT_COMPONENT_VERSION = 7;
 
   // For CHECKBOX_COMPONENT_VERSION 2:

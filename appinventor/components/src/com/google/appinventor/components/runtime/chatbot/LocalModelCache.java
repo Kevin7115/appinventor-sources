@@ -149,7 +149,7 @@ public final class LocalModelCache {
    * @throws IOException if the model cannot be downloaded or stored
    */
   public File get(ModelSpec spec, ProgressListener listener) throws IOException {
-    File target = new File(new File(root, hash(spec.url)), spec.fileName);
+    File target = fileFor(spec);
     if (isComplete(target, spec)) {
       return target;
     }
@@ -160,6 +160,18 @@ public final class LocalModelCache {
       download(spec, target, listener);
     }
     return target;
+  }
+
+  /**
+   * Whether a model has already been downloaded completely, so {@link #get} will return it
+   * without downloading anything.
+   */
+  public boolean isDownloaded(ModelSpec spec) {
+    return isComplete(fileFor(spec), spec);
+  }
+
+  private File fileFor(ModelSpec spec) {
+    return new File(new File(root, hash(spec.url)), spec.fileName);
   }
 
   private static boolean isComplete(File file, ModelSpec spec) {
