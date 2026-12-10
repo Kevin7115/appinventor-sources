@@ -121,11 +121,11 @@ open class ProxiedComponent<
   // NB: We must call `_urlSession.invalidateAndCancel()` when we are going away,
   // otherwise the ChatBot and its _urlSession form a retain cycle.
 
-  @objc public func onDelete() {
+  @objc open func onDelete() {
     _urlSession.invalidateAndCancel()
   }
 
-  @objc public func onDestroy() {
+  @objc open func onDestroy() {
     _urlSession.invalidateAndCancel()
   }
 }

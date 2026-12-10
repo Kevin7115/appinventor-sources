@@ -97,6 +97,13 @@ public class IosCompilerContext extends CompilerContext<IosPaths> {
     return shortName;
   }
 
+  /**
+   * Returns the provisioning profile the app is signed with, or null if none was found.
+   */
+  public NSDictionary getProvisioningProfile() {
+    return appstoreProfile != null ? appstoreProfile : adhocProfile;
+  }
+
   public boolean isAdHoc() {
     return adhocProfile != null;
   }

@@ -3,10 +3,13 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 46;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
+		609D713EF530F28EE2AB50A4 /* LiteRTLM in Frameworks */ = {isa = PBXBuildFile; productRef = EEF1A17A82B12851430A2B73 /* LiteRTLM */; };
+		E503ED46A7CD2DA99FFFF9C0 /* LiteRtLmBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B4301663BD70D57E851FF9 /* LiteRtLmBridge.swift */; };
+		7F544FDDF52108F028FB9EA1 /* LocalModelCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5631C72A3C523E1B69079C /* LocalModelCache.swift */; };
 		0417585020093AE5007D2C31 /* FileError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0417584F20093AE5007D2C31 /* FileError.swift */; };
 		041758532009417D007D2C31 /* String+ChopAffix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041758522009417D007D2C31 /* String+ChopAffix.swift */; };
 		0417585520098566007D2C31 /* File.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0417585420098566007D2C31 /* File.swift */; };
@@ -420,6 +423,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		B6B4301663BD70D57E851FF9 /* LiteRtLmBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LiteRtLmBridge.swift; sourceTree = "<group>"; };
+		3D5631C72A3C523E1B69079C /* LocalModelCache.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LocalModelCache.swift; sourceTree = "<group>"; };
 		0417584F20093AE5007D2C31 /* FileError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileError.swift; sourceTree = "<group>"; };
 		041758522009417D007D2C31 /* String+ChopAffix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "String+ChopAffix.swift"; sourceTree = "<group>"; };
 		0417585420098566007D2C31 /* File.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = File.swift; sourceTree = "<group>"; };
@@ -842,6 +847,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				609D713EF530F28EE2AB50A4 /* LiteRTLM in Frameworks */,
 				0609147D1DE61B530049B7AB /* SQLite.framework in Frameworks */,
 				0609147E1DE61B530049B7AB /* Toast_Swift.framework in Frameworks */,
 				06B3747F1DC06F6B003888CB /* GCDWebServer.framework in Frameworks */,
@@ -1367,6 +1373,8 @@
 				06EC0A1D1D959CD4001CD8DC /* BarcodeScanner.swift */,
 				DE3F6B082080F72400A0BA69 /* Camera.swift */,
 				06C8CE952A3B5EFA00C39EBC /* ChatBot.swift */,
+				3D5631C72A3C523E1B69079C /* LocalModelCache.swift */,
+				B6B4301663BD70D57E851FF9 /* LiteRtLmBridge.swift */,
 				15551DBF2F72E05F00091545 /* DataFileUtils.swift */,
 				068E0EB01DC251240086FFDA /* Clock.swift */,
 				15551DBD2F72DB4E00091545 /* DataFile.swift */,
@@ -1645,6 +1653,9 @@
 /* Begin PBXNativeTarget section */
 		0618A2831D8CF4EE0013A191 /* AIComponentKit */ = {
 			isa = PBXNativeTarget;
+			packageProductDependencies = (
+				EEF1A17A82B12851430A2B73 /* LiteRTLM */,
+			);
 			buildConfigurationList = 0618A2951D8CF4EE0013A191 /* Build configuration list for PBXNativeTarget "AIComponentKit" */;
 			buildPhases = (
 				069684EE0D28A74072439CF3 /* [CP] Check Pods Manifest.lock */,
@@ -1688,6 +1699,9 @@
 /* Begin PBXProject section */
 		06EF8CE01D8CE2F6009FB227 /* Project object */ = {
 			isa = PBXProject;
+			packageReferences = (
+				5C0138B77FE4D223887E7779 /* XCLocalSwiftPackageReference "components-ios/LiteRTLM" */,
+			);
 			attributes = {
 				LastSwiftUpdateCheck = 0800;
 				LastUpgradeCheck = 1100;
@@ -1971,6 +1985,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7F544FDDF52108F028FB9EA1 /* LocalModelCache.swift in Sources */,
+				E503ED46A7CD2DA99FFFF9C0 /* LiteRtLmBridge.swift in Sources */,
 				064160612EA7588000FF5BD7 /* UltrasonicSensorUnit.swift in Sources */,
 				06C43B352D44699100BEF000 /* FileType.swift in Sources */,
 				06C43B362D44699100BEF000 /* FileAction.swift in Sources */,
@@ -2737,6 +2753,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+/* Begin XCLocalSwiftPackageReference section */
+		5C0138B77FE4D223887E7779 /* XCLocalSwiftPackageReference "components-ios/LiteRTLM" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = components-ios/LiteRTLM;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		EEF1A17A82B12851430A2B73 /* LiteRTLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5C0138B77FE4D223887E7779 /* XCLocalSwiftPackageReference "components-ios/LiteRTLM" */;
+			productName = LiteRTLM;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 06EF8CE01D8CE2F6009FB227 /* Project object */;
 }
