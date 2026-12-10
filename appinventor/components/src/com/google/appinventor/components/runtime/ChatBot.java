@@ -95,6 +95,9 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
   /** Provider that runs the model on the device instead of through the ChatBot proxy. */
   private static final String LOCAL_PROVIDER = "local";
 
+  /** Longest side, in pixels, of pictures sent to the "local" provider (as in the Gallery). */
+  private static final int LOCAL_IMAGE_MAX_SIZE = 1024;
+
   private String apiKey;        // User supplied actual ChatGPT API key
   private String model = "";    // Model to use, provider dependent
   private String provider = "chatgpt";      // The provider to use (default chatgpt)
@@ -288,10 +291,12 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
 
   @SimpleFunction(description = "Ask a question of the Chat Bot using an Image. Successive calls will " +
     "remember information from earlier in the conversation. Use the \"ResetConversation\" " +
-    "function to reset for a new conversation.")
+    "function to reset for a new conversation. The source can be an Image, a Canvas, or the " +
+    "path of an image file, such as the one a Camera's AfterPicture event gives you. With the " +
+    "\"local\" provider, the first image takes longer while the model's vision part is loaded.")
   public void ConverseWithImage(final String question, final Object source) {
     if (isLocalProvider()) {
-      postError("ConverseWithImage is not supported by the \"local\" provider yet.");
+      converseLocallyWithImage(question, source);
       return;
     }
     try {
@@ -457,7 +462,7 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
       @Override
       public void run() {
         try {
-          prepareLocalModel(spec, true);
+          prepareLocalModel(spec, true, false);
         } catch (Throwable e) {   // Includes native library and out-of-memory errors.
           reportLocalError(e);
         }
@@ -509,10 +514,11 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
    *
    * @param spec the model
    * @param reportIfLoaded whether to fire LocalModelReady when the model was already loaded
+   * @param vision whether the model must also be able to see images
    * @return the model file
    */
-  private File prepareLocalModel(LocalModelCache.ModelSpec spec, boolean reportIfLoaded)
-      throws Exception {
+  private File prepareLocalModel(LocalModelCache.ModelSpec spec, boolean reportIfLoaded,
+      boolean vision) throws Exception {
     boolean fromCache = localModelCache.isDownloaded(spec);
     File modelFile = localModelCache.get(spec, new LocalModelCache.ProgressListener() {
       @Override
@@ -521,9 +527,9 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
       }
     });
     String path = modelFile.getAbsolutePath();
-    if (!LiteRtLmBridge.isLoaded(path)) {
+    if (!LiteRtLmBridge.isLoaded(path, vision)) {
       LocalModelLoading(fromCache);
-      LiteRtLmBridge.loadModel(path, spec.getMaxNumTokens());
+      LiteRtLmBridge.loadModel(path, spec.getMaxNumTokens(), vision);
       LocalModelReady(fromCache);
     } else if (reportIfLoaded) {
       LocalModelReady(fromCache);
@@ -549,14 +555,56 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
     if (spec == null) {
       return;
     }
+    runLocally(spec, question, null);
+  }
+
+  /**
+   * Like {@link #converseLocally}, with a picture the question is about. The picture is scaled
+   * down (keeping its shape) and sent as a PNG, as the Google AI Edge Gallery does.
+   */
+  private void converseLocallyWithImage(final String question, Object source) {
+    final LocalModelCache.ModelSpec spec = checkLocalModel("ConverseWithImage");
+    if (spec == null) {
+      return;
+    }
+    final Bitmap picture;
+    try {
+      // Copy the picture now, on the UI thread, since a Canvas may be drawn on afterwards.
+      Bitmap bitmap = loadSourceBitmap(source);
+      picture = bitmap == null ? null : scaleForLocalModel(bitmap);
+    } catch (IOException | RuntimeException e) {
+      Log.e(LOG_TAG, "Unable to read image", e);
+      postError("Unable to read the image for ConverseWithImage: " + e.getMessage());
+      return;
+    }
+    if (picture == null) {
+      postError("ConverseWithImage needs an Image, a Canvas or the path of an image file.");
+      return;
+    }
+    runLocally(spec, question, picture);
+  }
+
+  /**
+   * Runs a local request in the background.
+   *
+   * @param picture the picture the question is about, or null for a text-only question
+   */
+  private void runLocally(final LocalModelCache.ModelSpec spec, final String question,
+      final Bitmap picture) {
     final String systemPrompt = system;
     AsynchUtil.runAsynchronously(new Runnable() {
       @Override
       public void run() {
         try {
-          File modelFile = prepareLocalModel(spec, false);
+          byte[] image = null;
+          if (picture != null) {
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            picture.compress(Bitmap.CompressFormat.PNG, 100, png);
+            image = png.toByteArray();
+          }
+          File modelFile = prepareLocalModel(spec, false, image != null);
           String answer = localModel.converse(modelFile.getAbsolutePath(),
-              spec.getMaxNumTokens(), systemPrompt, question,
+              spec.getMaxNumTokens(), systemPrompt, question, image,
               new LiteRtLmBridge.ResponseListener() {
                 @Override
                 public void onPartialResponse(String chunk, String responseSoFar) {
@@ -569,6 +617,22 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
         }
       }
     });
+  }
+
+  /**
+   * Returns a copy of a picture scaled so that its longer side is at most
+   * {@link #LOCAL_IMAGE_MAX_SIZE} pixels, like the Gallery's resizeBitmap. The model works on
+   * small images, and full-size camera photos would only cost memory and time.
+   */
+  private static Bitmap scaleForLocalModel(Bitmap bitmap) {
+    int width = bitmap.getWidth();
+    int height = bitmap.getHeight();
+    if (width <= LOCAL_IMAGE_MAX_SIZE && height <= LOCAL_IMAGE_MAX_SIZE) {
+      return bitmap.copy(Bitmap.Config.ARGB_8888, false);
+    }
+    float scale = (float) LOCAL_IMAGE_MAX_SIZE / Math.max(width, height);
+    return Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(width * scale)),
+        Math.max(1, Math.round(height * scale)), true);
   }
 
   /**
@@ -773,16 +837,7 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
   }
 
   private Bitmap loadImage(Object source) throws IOException {
-    Bitmap bitmap = null;
-    Log.d(LOG_TAG, "loadImage source = " + source);
-    if (source instanceof Canvas) {
-      bitmap = ((Canvas) source).getBitmap();
-    } else if (source instanceof Image) {
-      bitmap = ((BitmapDrawable) ((Image) source).getView().getBackground()).getBitmap();
-    } else {
-      String sourceStr = source.toString();
-      bitmap = MediaUtil.getBitmapDrawable(form, sourceStr).getBitmap();
-    }
+    Bitmap bitmap = loadSourceBitmap(source);
     if (bitmap != null) {
       if (bitmap.getWidth() == size && bitmap.getHeight() == size) {
         return bitmap;
@@ -791,6 +846,26 @@ public class ChatBot extends AndroidNonvisibleComponent implements OnDestroyList
       }
     }
     return bitmap;
+  }
+
+  /**
+   * Gets the picture from a ConverseWithImage source: a Canvas, an Image, or the path of an
+   * image file (an asset, a file on the device, or a URL).
+   *
+   * @return the picture, or null if there is none
+   */
+  private Bitmap loadSourceBitmap(Object source) throws IOException {
+    Log.d(LOG_TAG, "loadImage source = " + source);
+    if (source instanceof Canvas) {
+      return ((Canvas) source).getBitmap();
+    } else if (source instanceof Image) {
+      Object background = ((Image) source).getView().getBackground();
+      return background instanceof BitmapDrawable
+          ? ((BitmapDrawable) background).getBitmap() : null;
+    } else {
+      BitmapDrawable drawable = MediaUtil.getBitmapDrawable(form, source.toString());
+      return drawable == null ? null : drawable.getBitmap();
+    }
   }
 
   /*
