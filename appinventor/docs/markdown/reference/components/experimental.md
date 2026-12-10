@@ -93,7 +93,7 @@ The ChatBot component is a non-visible component for chatting with an AI
 : Ask a question of the Chat Bot. Successive calls will remember information from earlier in the conversation. Use the "ResetConversation" function to reset for a new conversation.
 
 {:id="ChatBot.ConverseWithImage" class="method"} <i/> ConverseWithImage(*question*{:.text},*source*{:.any})
-: Ask a question of the Chat Bot using an Image. Successive calls will remember information from earlier in the conversation. Use the "ResetConversation" function to reset for a new conversation.
+: Ask a question of the Chat Bot using an Image. Successive calls will remember information from earlier in the conversation. Use the "ResetConversation" function to reset for a new conversation. The source can be an Image, a Canvas, or the path of an image file, such as the one a Camera's AfterPicture event gives you. With the "local" provider, the first image takes longer while the model's vision part is loaded.
 
 {:id="ChatBot.CreateImage" class="method"} <i/> CreateImage(*description*{:.text})
 : Create an Image. Note: Only Gemini is currently supported. Do not specify a model in order to get the most up-to-date model to use.

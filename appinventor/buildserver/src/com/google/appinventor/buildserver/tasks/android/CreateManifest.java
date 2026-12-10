@@ -270,6 +270,16 @@ public class CreateManifest implements AndroidTask {
       out.write("<uses-library android:name=\"org.apache.http.legacy\" "
           + "android:required=\"false\" />");
 
+      // LiteRT-LM (ChatBot's "local" provider) runs its vision encoder on the GPU through the
+      // device's OpenCL library. Since Android 12, apps can only load such vendor libraries if
+      // they list them. They are optional: LiteRT-LM falls back to the CPU without them.
+      if (usesLibrary(context, "litertlm.aar")) {
+        out.write("<uses-native-library android:name=\"libOpenCL.so\" "
+            + "android:required=\"false\" />\n");
+        out.write("<uses-native-library android:name=\"libvndksupport.so\" "
+            + "android:required=\"false\" />\n");
+      }
+
       for (Project.SourceDescriptor source : context.getProject().getSources()) {
         String formClassName = source.getQualifiedName();
         context.getReporter().info("Writing screen '" + formClassName + "'");
@@ -515,6 +525,16 @@ public class CreateManifest implements AndroidTask {
       }
       out.write(" android:" + attribute + "=\"" + value + "\"");
     }
+  }
+
+  /** Whether any component in the app uses the given library (an @UsesLibraries name). */
+  private static boolean usesLibrary(AndroidCompilerContext context, String library) {
+    for (Set<String> libraries : context.getComponentInfo().getLibsNeeded().values()) {
+      if (libraries.contains(library)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private String cleanName(String name) {

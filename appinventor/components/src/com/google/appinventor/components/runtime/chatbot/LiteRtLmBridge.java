@@ -8,6 +8,7 @@ package com.google.appinventor.components.runtime.chatbot;
 import android.os.Build;
 import android.util.Log;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -19,6 +20,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -27,7 +29,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>The calls mirror the Google AI Edge Gallery's LlmChatModelHelper: an {@code Engine} is built
  * from an {@code EngineConfig} and initialized, a {@code Conversation} is created from it with the
  * system prompt, and each question is answered with {@code Conversation.sendMessageAsync}, whose
- * {@code MessageCallback} receives the reply piece by piece as it is generated.
+ * {@code MessageCallback} receives the reply piece by piece as it is generated. A question with
+ * an image is sent as {@code Contents.of(Content.ImageBytes(png), Content.Text(question))}, the
+ * image first, as in the Gallery's "Ask Image" task.
  * LiteRT-LM is distributed as Java 21 bytecode, which the JDK used to build App Inventor cannot
  * compile against, so these classes are reached through reflection. The AAR itself is packaged
  * into apps by the build server like any other component library.
@@ -37,18 +41,37 @@ import java.util.concurrent.atomic.AtomicReference;
  * Each ChatBot owns its own conversation. All work is serialized on one lock: CPU inference
  * already uses every core, and it guarantees a conversation is never used while the engine it
  * belongs to is being replaced.
+ *
+ * <p>The language model always runs on the CPU. The vision encoder is only loaded once an image
+ * is used, since text-only apps do not need it. Like the Gallery, it runs on the GPU; if that
+ * fails (for example on a device or emulator without OpenCL), it runs on the CPU instead.
  */
 public final class LiteRtLmBridge {
   private static final String LOG_TAG = "LiteRtLmBridge";
   private static final String PACKAGE = "com.google.ai.edge.litertlm.";
+  private static final String GPU = "GPU";
+  private static final String CPU = "CPU";
 
   private static final Object LOCK = new Object();
   private static final Set<LiteRtLmBridge> OPEN = new HashSet<>();   // guarded by LOCK
   private static Object engine;                                       // guarded by LOCK
   private static volatile String enginePath;                          // written under LOCK
+  // The backend of the engine's vision encoder, or null if it was loaded without one.
+  private static volatile String engineVisionBackend;                 // written under LOCK
+  // Set once the GPU vision encoder has failed, so the CPU one is used from then on.
+  private static boolean gpuVisionFailed = false;                     // guarded by LOCK
 
   private Object conversation;                                        // guarded by LOCK
   private volatile boolean resetRequested = false;
+
+  /** Receives a reply while it is being generated. Called on a LiteRT-LM worker thread. */
+  public interface ResponseListener {
+    /**
+     * @param chunk the text generated since the previous call
+     * @param responseSoFar the reply generated so far, including {@code chunk}
+     */
+    void onPartialResponse(String chunk, String responseSoFar);
+  }
 
   /**
    * Whether this device can run LiteRT-LM. Its native library is only built for 64-bit ARM and
@@ -62,21 +85,15 @@ public final class LiteRtLmBridge {
     return abis.contains("arm64-v8a") || abis.contains("x86_64");
   }
 
-  /** Receives a reply while it is being generated. Called on a LiteRT-LM worker thread. */
-  public interface ResponseListener {
-    /**
-     * @param chunk the text generated since the previous call
-     * @param responseSoFar the reply generated so far, including {@code chunk}
-     */
-    void onPartialResponse(String chunk, String responseSoFar);
-  }
-
   /**
    * Whether the given model is loaded, so that a conversation with it can start right away.
    * Does not block.
+   *
+   * @param modelPath the {@code .litertlm} file
+   * @param vision whether the model must also be able to see images
    */
-  public static boolean isLoaded(String modelPath) {
-    return modelPath.equals(enginePath);
+  public static boolean isLoaded(String modelPath, boolean vision) {
+    return modelPath.equals(enginePath) && (!vision || engineVisionBackend != null);
   }
 
   /**
@@ -85,102 +102,47 @@ public final class LiteRtLmBridge {
    *
    * @param modelPath the {@code .litertlm} file to run
    * @param maxNumTokens the maximum number of tokens (prompt plus reply) for the engine
+   * @param vision whether to also load the model's vision encoder, so it can see images
    */
-  public static void loadModel(String modelPath, int maxNumTokens) throws Exception {
+  public static void loadModel(String modelPath, int maxNumTokens, boolean vision)
+      throws Exception {
     synchronized (LOCK) {
-      ensureEngine(modelPath, maxNumTokens);
+      ensureEngine(modelPath, maxNumTokens, vision);
     }
   }
 
   /**
-   * Sends a question to the model and waits for its reply, which is also passed to
-   * {@code listener} piece by piece as it is generated (like the Gallery's chat screen). Loads
-   * the model first if needed. Must not be called on the UI thread.
+   * Sends a question, and optionally an image, to the model and waits for its reply, which is
+   * also passed to {@code listener} piece by piece as it is generated (like the Gallery's chat
+   * screen). Loads the model first if needed. Must not be called on the UI thread.
    *
    * @param modelPath the {@code .litertlm} file to run
    * @param maxNumTokens the maximum number of tokens (prompt plus reply) for the engine
    * @param system the system prompt used if a new conversation is started
    * @param question the user's message
+   * @param image a PNG or JPEG image the question is about, or null for a text-only question
    * @param listener receives the reply as it is generated, may be null
    * @return the model's complete reply
    */
   public String converse(String modelPath, int maxNumTokens, String system, String question,
-      final ResponseListener listener) throws Exception {
+      byte[] image, ResponseListener listener) throws Exception {
     synchronized (LOCK) {
-      ensureEngine(modelPath, maxNumTokens);
-      if (resetRequested || conversation == null) {
-        resetRequested = false;
-        closeConversation();
-        conversation = createConversation(system);
-        OPEN.add(this);
-      }
-
-      final StringBuilder reply = new StringBuilder();
-      final AtomicReference<Throwable> failure = new AtomicReference<>();
-      final CountDownLatch finished = new CountDownLatch(1);
-      Class<?> callbackClass = load("MessageCallback");
-      // MessageCallback is a LiteRT-LM interface, so implement it with a dynamic proxy.
-      Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(),
-          new Class<?>[] {callbackClass}, new InvocationHandler() {
-            @Override
-            public Object invoke(Object proxy, Method method, Object[] args) {
-              switch (method.getName()) {
-                case "onMessage":   // onMessage(Message): the next piece of the reply.
-                  onChunk(String.valueOf(args[0]));
-                  return null;
-                case "onDone":
-                  finished.countDown();
-                  return null;
-                case "onError":     // onError(Throwable)
-                  failure.set((Throwable) args[0]);
-                  finished.countDown();
-                  return null;
-                case "equals":
-                  return proxy == args[0];
-                case "hashCode":
-                  return System.identityHashCode(proxy);
-                case "toString":
-                  return "LiteRtLmBridge.MessageCallback";
-                default:
-                  return null;
-              }
-            }
-
-            private void onChunk(String chunk) {   // Message.toString() joins its text.
-              if (chunk.isEmpty()) {
-                return;
-              }
-              String soFar;
-              synchronized (reply) {
-                reply.append(chunk);
-                soFar = reply.toString();
-              }
-              if (listener != null) {
-                try {
-                  listener.onPartialResponse(chunk, soFar);
-                } catch (RuntimeException e) {
-                  Log.w(LOG_TAG, "Response listener failed", e);
-                }
-              }
-            }
-          });
-
-      long start = System.currentTimeMillis();
-      invoke(conversation, "sendMessageAsync", new Class<?>[] {String.class, callbackClass},
-          question, callback);
-      finished.await();
-      Log.d(LOG_TAG, "Reply generated in " + (System.currentTimeMillis() - start) + " ms");
-
-      Throwable error = failure.get();
-      if (error instanceof Error) {
-        throw (Error) error;
-      } else if (error instanceof Exception) {
-        throw (Exception) error;
-      } else if (error != null) {
-        throw new Exception(error);
-      }
-      synchronized (reply) {
-        return reply.toString();
+      boolean vision = image != null;
+      AtomicBoolean replyStarted = new AtomicBoolean(false);
+      try {
+        return converseOnce(modelPath, maxNumTokens, system, question, image, listener,
+            replyStarted);
+      } catch (Exception | LinkageError e) {
+        // The GPU vision encoder may load lazily and only fail on the first image. If so, and
+        // nothing was shown to the user yet, reload the model with the CPU encoder and try again.
+        if (!vision || !GPU.equals(engineVisionBackend) || replyStarted.get()) {
+          throw e;
+        }
+        Log.w(LOG_TAG, "GPU vision failed, retrying on the CPU", e);
+        gpuVisionFailed = true;
+        closeEngine();
+        return converseOnce(modelPath, maxNumTokens, system, question, image, listener,
+            replyStarted);
       }
     }
   }
@@ -203,6 +165,113 @@ public final class LiteRtLmBridge {
     }
   }
 
+  // Must hold LOCK.
+  private String converseOnce(String modelPath, int maxNumTokens, String system,
+      String question, byte[] image, final ResponseListener listener,
+      final AtomicBoolean replyStarted) throws Exception {
+    ensureEngine(modelPath, maxNumTokens, image != null);
+    if (resetRequested || conversation == null) {
+      resetRequested = false;
+      closeConversation();
+      conversation = createConversation(system);
+      OPEN.add(this);
+    }
+
+    final StringBuilder reply = new StringBuilder();
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final CountDownLatch finished = new CountDownLatch(1);
+    Class<?> callbackClass = load("MessageCallback");
+    // MessageCallback is a LiteRT-LM interface, so implement it with a dynamic proxy.
+    Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(),
+        new Class<?>[] {callbackClass}, new InvocationHandler() {
+          @Override
+          public Object invoke(Object proxy, Method method, Object[] args) {
+            switch (method.getName()) {
+              case "onMessage":   // onMessage(Message): the next piece of the reply.
+                onChunk(String.valueOf(args[0]));
+                return null;
+              case "onDone":
+                finished.countDown();
+                return null;
+              case "onError":     // onError(Throwable)
+                failure.set((Throwable) args[0]);
+                finished.countDown();
+                return null;
+              case "equals":
+                return proxy == args[0];
+              case "hashCode":
+                return System.identityHashCode(proxy);
+              case "toString":
+                return "LiteRtLmBridge.MessageCallback";
+              default:
+                return null;
+            }
+          }
+
+          private void onChunk(String chunk) {   // Message.toString() joins its text.
+            if (chunk.isEmpty()) {
+              return;
+            }
+            replyStarted.set(true);
+            String soFar;
+            synchronized (reply) {
+              reply.append(chunk);
+              soFar = reply.toString();
+            }
+            if (listener != null) {
+              try {
+                listener.onPartialResponse(chunk, soFar);
+              } catch (RuntimeException e) {
+                Log.w(LOG_TAG, "Response listener failed", e);
+              }
+            }
+          }
+        });
+
+    long start = System.currentTimeMillis();
+    if (image == null) {
+      invoke(conversation, "sendMessageAsync", new Class<?>[] {String.class, callbackClass},
+          question, callback);
+    } else {
+      Object contents = imageAndText(image, question);
+      invoke(conversation, "sendMessageAsync",
+          new Class<?>[] {load("Contents"), callbackClass}, contents, callback);
+    }
+    finished.await();
+    Log.d(LOG_TAG, "Reply generated in " + (System.currentTimeMillis() - start) + " ms"
+        + (image != null ? " (with image, vision on " + engineVisionBackend + ")" : ""));
+
+    Throwable error = failure.get();
+    if (error instanceof Error) {
+      throw (Error) error;
+    } else if (error instanceof Exception) {
+      throw (Exception) error;
+    } else if (error != null) {
+      throw new Exception(error);
+    }
+    synchronized (reply) {
+      return reply.toString();
+    }
+  }
+
+  /** Builds {@code Contents.of(Content.ImageBytes(image), Content.Text(question))}. */
+  private static Object imageAndText(byte[] image, String question) throws Exception {
+    Class<?> contentClass = load("Content");
+    Class<?> contentsClass = load("Contents");
+    List<Object> parts = new ArrayList<>();
+    parts.add(construct(load("Content$ImageBytes"), new Class<?>[] {byte[].class}, image));
+    if (question != null && !question.trim().isEmpty()) {
+      // Text after the image, as the Gallery does, so the model reads the question after it.
+      parts.add(construct(load("Content$Text"), new Class<?>[] {String.class}, question));
+    }
+    Object array = Array.newInstance(contentClass, parts.size());
+    for (int i = 0; i < parts.size(); i++) {
+      Array.set(array, i, parts.get(i));
+    }
+    Object companion = contentsClass.getField("Companion").get(null);   // Contents.of(Content...)
+    return invoke(companion, "of", new Class<?>[] {array.getClass()}, array);
+  }
+
   private void closeConversation() {
     if (conversation != null) {
       closeQuietly(conversation);
@@ -211,31 +280,63 @@ public final class LiteRtLmBridge {
     OPEN.remove(this);
   }
 
-  private static void ensureEngine(String modelPath, int maxNumTokens) throws Exception {
-    if (engine != null && modelPath.equals(enginePath)) {
+  // Must hold LOCK.
+  private static void ensureEngine(String modelPath, int maxNumTokens, boolean vision)
+      throws Exception {
+    if (engine != null && isLoaded(modelPath, vision)) {
       return;
     }
-    // Switching models: conversations belong to the old engine and must be closed before it is.
+    closeEngine();
+    if (!vision) {
+      engine = createEngine(modelPath, maxNumTokens, null);
+    } else if (!gpuVisionFailed) {
+      try {
+        engine = createEngine(modelPath, maxNumTokens, GPU);
+      } catch (Exception | LinkageError e) {
+        Log.w(LOG_TAG, "Unable to run vision on the GPU, using the CPU", e);
+        gpuVisionFailed = true;
+        engine = createEngine(modelPath, maxNumTokens, CPU);
+      }
+    } else {
+      engine = createEngine(modelPath, maxNumTokens, CPU);
+    }
+    enginePath = modelPath;
+  }
+
+  // Must hold LOCK. Conversations belong to the engine and must be closed before it is.
+  private static void closeEngine() {
     for (LiteRtLmBridge bridge : new ArrayList<>(OPEN)) {
       bridge.closeConversation();
     }
     if (engine != null) {
       closeQuietly(engine);
-      engine = null;
-      enginePath = null;
     }
+    engine = null;
+    enginePath = null;
+    engineVisionBackend = null;
+  }
 
+  /**
+   * Creates and initializes an engine.
+   *
+   * @param visionBackend GPU or CPU to load the vision encoder on that backend, or null to load
+   *     the model without it (text only)
+   */
+  private static Object createEngine(String modelPath, int maxNumTokens, String visionBackend)
+      throws Exception {
     long start = System.currentTimeMillis();
     Class<?> backendClass = load("Backend");
     Class<?> engineConfigClass = load("EngineConfig");
-    // The GPU backend needs <uses-native-library android:name="libOpenCL.so"/> in the app's
-    // manifest on Android 12+, which components cannot add yet, so run on the CPU.
+    // The language model runs on the CPU. The GPU would be faster, but it does not work on every
+    // device, and a failure there would break text chat too.
     Object cpu = construct(load("Backend$CPU"), new Class<?>[0]);
-    // EngineConfig(modelPath, backend, visionBackend, audioBackend, maxNumTokens). Vision and
-    // audio stay disabled, so only text is supported.
+    Object vision = visionBackend == null ? null
+        : construct(load("Backend$" + visionBackend), new Class<?>[0]);
+    // EngineConfig(modelPath, backend, visionBackend, audioBackend, maxNumTokens). Audio stays
+    // disabled.
     Object config = construct(engineConfigClass,
         new Class<?>[] {String.class, backendClass, backendClass, backendClass, Integer.class},
-        modelPath, cpu, null, null, maxNumTokens);
+        modelPath, cpu, vision, null, maxNumTokens);
     Object newEngine = construct(load("Engine"), new Class<?>[] {engineConfigClass}, config);
     try {
       invoke(newEngine, "initialize", new Class<?>[0]);
@@ -243,9 +344,11 @@ public final class LiteRtLmBridge {
       closeQuietly(newEngine);
       throw e;
     }
-    engine = newEngine;
-    enginePath = modelPath;
-    Log.d(LOG_TAG, "Loaded " + modelPath + " in " + (System.currentTimeMillis() - start) + " ms");
+    engineVisionBackend = visionBackend;
+    Log.d(LOG_TAG, "Loaded " + modelPath
+        + (visionBackend != null ? " with vision on the " + visionBackend : "")
+        + " in " + (System.currentTimeMillis() - start) + " ms");
+    return newEngine;
   }
 
   private static Object createConversation(String system) throws Exception {
