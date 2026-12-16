@@ -65,6 +65,7 @@
     <uptodate property="PlayerApp.uptodate" targetfile="${public.build}/PlayerApp-unsigned.ipa">
       <srcfiles dir="PlayerApp" />
       <srcfiles dir="components-ios/src" />
+      <srcfiles dir="components-ios/LiteRTLM" />
       <srcfiles dir="schemekit/src" />
       <srcfiles file="Podfile" />
       <srcfiles dir="Pods" />

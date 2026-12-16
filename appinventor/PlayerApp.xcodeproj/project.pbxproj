@@ -3,10 +3,12 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 54;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3CBC7F55CF551962CCEBCD5C /* LiteRTLM in Frameworks */ = {isa = PBXBuildFile; productRef = CF2FB7C415E9888BD3E752AF /* LiteRTLM */; };
+		1C40C2B7F69A3D1007B4ADE4 /* LiteRTLM in Embed Frameworks */ = {isa = PBXBuildFile; productRef = CF2FB7C415E9888BD3E752AF /* LiteRTLM */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		0602D7552500477900435F23 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0602D7542500477900435F23 /* AppDelegate.swift */; };
 		0602D7592500477900435F23 /* RootViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0602D7582500477900435F23 /* RootViewController.swift */; };
 		0602D75C2500477900435F23 /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 0602D75A2500477900435F23 /* Main.storyboard */; };
@@ -33,6 +35,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
+				1C40C2B7F69A3D1007B4ADE4 /* LiteRTLM in Embed Frameworks */,
 				064EE93C2588FBB7008044D2 /* SchemeKit.framework in Embed Frameworks */,
 				0602D76B250048AE00435F23 /* AIComponentKit.framework in Embed Frameworks */,
 			);
@@ -69,6 +72,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3CBC7F55CF551962CCEBCD5C /* LiteRTLM in Frameworks */,
 				0602D76A250048AE00435F23 /* AIComponentKit.framework in Frameworks */,
 				9C905713984DE36398432015 /* Pods_PlayerApp.framework in Frameworks */,
 				064EE9422588FBDD008044D2 /* CoreData.framework in Frameworks */,
@@ -143,6 +147,9 @@
 /* Begin PBXNativeTarget section */
 		0602D7502500477900435F23 /* PlayerApp */ = {
 			isa = PBXNativeTarget;
+			packageProductDependencies = (
+				CF2FB7C415E9888BD3E752AF /* LiteRTLM */,
+			);
 			buildConfigurationList = 0602D7652500477A00435F23 /* Build configuration list for PBXNativeTarget "PlayerApp" */;
 			buildPhases = (
 				DBE74449B97F1814C856E117 /* [CP] Check Pods Manifest.lock */,
@@ -167,6 +174,9 @@
 /* Begin PBXProject section */
 		0602D7492500477900435F23 /* Project object */ = {
 			isa = PBXProject;
+			packageReferences = (
+				8CB6ACEC5904E8151756F0E3 /* XCLocalSwiftPackageReference "components-ios/LiteRTLM" */,
+			);
 			attributes = {
 				LastSwiftUpdateCheck = 1160;
 				LastUpgradeCheck = 1220;
@@ -639,6 +649,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+/* Begin XCLocalSwiftPackageReference section */
+		8CB6ACEC5904E8151756F0E3 /* XCLocalSwiftPackageReference "components-ios/LiteRTLM" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = components-ios/LiteRTLM;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		CF2FB7C415E9888BD3E752AF /* LiteRTLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 8CB6ACEC5904E8151756F0E3 /* XCLocalSwiftPackageReference "components-ios/LiteRTLM" */;
+			productName = LiteRTLM;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 0602D7492500477900435F23 /* Project object */;
 }

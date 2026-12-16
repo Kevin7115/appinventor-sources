@@ -19,6 +19,16 @@ import java.io.PrintStream;
 
 @BuildType(ipa = true, asc = true)
 public class CreateEntitlements implements IosTask {
+  private static final String CHATBOT_COMPONENT =
+      "com.google.appinventor.components.runtime.ChatBot";
+
+  /**
+   * Lets the app use more memory before iOS stops it. ChatBot's "local" provider loads a model
+   * of several gigabytes into memory.
+   */
+  static final String INCREASED_MEMORY_LIMIT =
+      "com.apple.developer.kernel.increased-memory-limit";
+
   @Override
   public TaskResult execute(IosCompilerContext context) {
     String filename = context.getProject().getProjectName() + ".app.xcent";
@@ -32,11 +42,28 @@ public class CreateEntitlements implements IosTask {
         NSObject.fromJavaObject(context.getAppId())
     );
     root.put("keychain-access-groups", keychainGroups);
+    if (context.getSimpleCompTypes().contains(CHATBOT_COMPONENT)
+        && profileAllows(context.getProvisioningProfile(), INCREASED_MEMORY_LIMIT)) {
+      root.put(INCREASED_MEMORY_LIMIT, true);
+    }
     try (PrintStream out = new PrintStream(new FileOutputStream(entitlements))) {
       out.print(root.toXMLPropertyList());
       return TaskResult.generateSuccess();
     } catch (IOException e) {
       return TaskResult.generateError(e);
     }
+  }
+
+  /**
+   * Whether a provisioning profile grants an entitlement. An app whose signature claims an
+   * entitlement its profile does not grant cannot be installed, so optional entitlements are
+   * only added when the App ID has the capability enabled.
+   */
+  private static boolean profileAllows(NSDictionary profile, String entitlement) {
+    if (profile == null) {
+      return false;
+    }
+    NSObject granted = profile.get("Entitlements");
+    return granted instanceof NSDictionary && ((NSDictionary) granted).containsKey(entitlement);
   }
 }
